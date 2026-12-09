@@ -1,8 +1,11 @@
 name: Build Termux bundle (armv7)
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -14,25 +17,17 @@ jobs:
         with:
           node-version: 26.14.0
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vp run --filter t3 build
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build server
+        run: pnpm exec vp run --filter t3 build
       - name: Assemble bundle
         run: |
           set -euo pipefail
           out=dist-termux/t3-termux
           mkdir -p "$out/apps/server"
           cp -r apps/server/dist "$out/apps/server/dist"
-          node --experimental-strip-types -e '
-            import fs from "node:fs";
-            import { selectCliRuntimeExternalDependencies as pick } from "./scripts/lib/cli-external-packages.ts";
-            const s = JSON.parse(fs.readFileSync("apps/server/package.json","utf8"));
-            const skip = [/^ffi-rs$/, /^koffi$/, /^@ff-labs\//, /^transcribe-cpp$/, /^@transcribe-cpp\//,
-                          /^@koromix\//, /^@yuuang\//, /^@napi-rs\/keyring$/, /^@clerk\//, /^@cursor\/sdk$/];
-            const deps = Object.fromEntries(Object.entries(pick(s.dependencies))
-              .filter(([n]) => !skip.some(r => r.test(n))));
-            fs.writeFileSync(process.argv[1], JSON.stringify(
-              { name: "t3-termux", private: true, type: "module", version: s.version, dependencies: deps }, null, 2));
-          ' "$out/package.json"
+          node --experimental-strip-types termux/make-package.mjs "$out/package.json"
           cp termux/install.sh "$out/install.sh"
           tar -C dist-termux -czf t3-termux-armv7.tar.gz t3-termux
       - uses: actions/upload-artifact@v4
