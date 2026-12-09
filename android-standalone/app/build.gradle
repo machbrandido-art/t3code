@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.t3standalone'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.t3standalone'
+        minSdk 21
+        targetSdk 28
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../release.p12')
+            storePassword 't3android'
+            keyAlias 't3'
+            keyPassword 't3android'
+            storeType 'pkcs12'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

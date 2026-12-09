@@ -1,0 +1,69 @@
+name: Build Standalone APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['sa-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Fetch proot from Termux repo
+        run: |
+          set -euo pipefail
+          A=android-standalone/app/src/main/assets/usr
+          rm -rf "$A" /tmp/tp
+          mkdir -p "$A/bin" "$A/lib" "$A/libexec/proot" /tmp/tp
+          BASE=https://packages.termux.dev/apt/termux-main
+          curl -fsSL "$BASE/dists/stable/main/binary-arm/Packages" -o /tmp/tp/Packages
+          for p in proot libtalloc libandroid-shmem; do
+            f=$(awk -v p="$p" '$1=="Package:"{cur=$2} $1=="Filename:" && cur==p {print $2; exit}' /tmp/tp/Packages)
+            test -n "$f"
+            echo "$p -> $f"
+            mkdir -p "/tmp/tp/$p"
+            curl -fsSL "$BASE/$f" -o "/tmp/tp/$p.deb"
+            (cd "/tmp/tp/$p" && ar x "../$p.deb" && tar -xf data.tar.*)
+          done
+          U=data/data/com.termux/files/usr
+          cp -L "/tmp/tp/proot/$U/bin/proot" "$A/bin/proot"
+          cp -L "/tmp/tp/proot/$U/libexec/proot/loader" "$A/libexec/proot/loader"
+          cp -L "$(ls /tmp/tp/libtalloc/$U/lib/libtalloc.so* | head -n1)" "$A/lib/libtalloc.so.2"
+          cp -L "$(ls /tmp/tp/libandroid-shmem/$U/lib/libandroid-shmem.so* | head -n1)" "$A/lib/libandroid-shmem.so"
+          file "$A/bin/proot" "$A/libexec/proot/loader" || true
+          ls -lR "$A"
+
+      - name: Build APK
+        working-directory: android-standalone
+        run: gradle --no-daemon assembleRelease
+
+      - name: Collect APK
+        run: |
+          cp android-standalone/app/build/outputs/apk/release/app-release.apk t3-standalone.apk
+          unzip -l t3-standalone.apk | grep -E "assets/(usr|scripts)" || true
+          ls -lh t3-standalone.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t3-standalone-apk
+          path: t3-standalone.apk
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: t3-standalone.apk
