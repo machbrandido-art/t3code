@@ -3,6 +3,11 @@ set -e
 pkg update -y
 pkg install -y nodejs git python make clang openssh
 node -v
+python -m pip install --quiet setuptools || true
+mkdir -p "$HOME/.gyp"
+cat > "$HOME/.gyp/include.gypi" <<'EOG'
+{'variables':{'android_ndk_path':''}}
+EOG
 npm install --omit=dev --ignore-scripts
 npm rebuild node-pty || echo "node-pty failed: terminals will not work"
 cat > start.sh <<'EOS'
