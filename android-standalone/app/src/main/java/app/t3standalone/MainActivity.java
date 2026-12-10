@@ -2,6 +2,7 @@ package app.t3standalone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -13,6 +14,8 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -24,6 +27,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+
 public class MainActivity extends Activity {
     private WebView web;
     private TextView tv;
@@ -31,6 +36,8 @@ public class MainActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
     private boolean shown = false;
     private long readyAt = 0;
+    private static final int PICK_FILES = 2;
+    private ValueCallback<Uri[]> fileCallback;
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
@@ -108,6 +115,13 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // Without this a WebView ignores <input type="file">, so the attach button does nothing.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                return pickFiles(callback, params);
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
@@ -149,6 +163,56 @@ public class MainActivity extends Activity {
             startSvc();
         }
         h.post(poll);
+    }
+
+    private boolean pickFiles(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        fileCallback = callback;
+        ArrayList<String> types = new ArrayList<>();
+        boolean onlyMimeTypes = true;
+        for (String accept : params.getAcceptTypes()) {
+            for (String type : accept.split(",")) {
+                if (type.contains("/")) types.add(type.trim());
+                else if (!type.trim().isEmpty()) onlyMimeTypes = false;
+            }
+        }
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        if (onlyMimeTypes && !types.isEmpty()) {
+            i.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+        }
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
+                params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);
+        try {
+            startActivityForResult(Intent.createChooser(i, "Choose files"), PICK_FILES);
+        } catch (Exception e) {
+            fileCallback = null;
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK_FILES) {
+            super.onActivityResult(request, result, data);
+            return;
+        }
+        if (fileCallback == null) return;
+        Uri[] picked = null;
+        if (result == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                picked = new Uri[clip.getItemCount()];
+                for (int n = 0; n < picked.length; n++) picked[n] = clip.getItemAt(n).getUri();
+            } else if (data.getData() != null) {
+                picked = new Uri[]{data.getData()};
+            }
+        }
+        // The page waits for an answer even when the picker is cancelled.
+        fileCallback.onReceiveValue(picked);
+        fileCallback = null;
     }
 
     @Override
