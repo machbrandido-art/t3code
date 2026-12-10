@@ -37,6 +37,10 @@ public class MainActivity extends Activity {
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
+            if (Status.exit) {
+                finishAndRemoveTask();
+                return;
+            }
             if (!shown) {
                 boolean go = false;
                 String extra = "";

@@ -7,8 +7,12 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 import java.io.BufferedInputStream;
@@ -25,6 +29,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +38,8 @@ import java.util.zip.GZIPInputStream;
 public class ServerService extends Service {
     static final int PORT = 3773;
     static final String BASE = "http://127.0.0.1:" + PORT;
+    static final String ACTION_STOP = "app.t3standalone.STOP_ALL";
+    private static final int NOTIF_ID = 1;
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final String[] ROOTFS_URLS = {
         "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.0-armv7.tar.gz",
@@ -41,6 +48,9 @@ public class ServerService extends Service {
 
     private PowerManager.WakeLock wl;
     private volatile Process server;
+    private volatile boolean stopping = false;
+    private final List<Process> procs = Collections.synchronizedList(new ArrayList<Process>());
+    private Bitmap largeIcon;
 
     @Override
     public IBinder onBind(Intent i) {
@@ -49,7 +59,12 @@ public class ServerService extends Service {
 
     @Override
     public int onStartCommand(Intent i, int flags, int startId) {
-        startFg();
+        if (i != null && ACTION_STOP.equals(i.getAction())) {
+            stopAll();
+            return START_NOT_STICKY;
+        }
+        if (stopping) return START_NOT_STICKY;
+        startFg("Preparing...");
         if (RUNNING.compareAndSet(false, true)) {
             Status.reset();
             new Thread(this::pipeline, "t3-pipeline").start();
@@ -66,28 +81,111 @@ public class ServerService extends Service {
         super.onDestroy();
     }
 
-    private void startFg() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        Notification.Builder b;
+    private void startFg(String text) {
         if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             nm.createNotificationChannel(new NotificationChannel("t3", "T3 server", NotificationManager.IMPORTANCE_LOW));
-            b = new Notification.Builder(this, "t3");
-        } else {
-            b = new Notification.Builder(this);
         }
-        int flag = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
-        PendingIntent pi = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), flag);
-        b.setContentTitle("T3 Code")
-                .setContentText("Server running in the background")
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentIntent(pi)
-                .setOngoing(true);
-        startForeground(1, b.build());
+        startForeground(NOTIF_ID, buildNotif(text));
         if (wl == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "t3:server");
             wl.acquire();
         }
+    }
+
+    private Notification buildNotif(String text) {
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            b = new Notification.Builder(this, "t3");
+        } else {
+            b = new Notification.Builder(this);
+            b.setPriority(Notification.PRIORITY_LOW);
+        }
+        int flag = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), flag);
+        Intent si = new Intent(this, ServerService.class);
+        si.setAction(ACTION_STOP);
+        PendingIntent stop = PendingIntent.getService(this, 1, si, flag | PendingIntent.FLAG_UPDATE_CURRENT);
+        if (largeIcon == null) {
+            try {
+                Bitmap raw = BitmapFactory.decodeResource(getResources(), R.drawable.splash_logo);
+                if (raw != null) largeIcon = Bitmap.createScaledBitmap(raw, 160, 160, true);
+            } catch (Throwable ignored) {
+            }
+        }
+        b.setContentTitle("T3 Code")
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text + "\nTap to open. \"Stop all\" shuts down the server and every background process."))
+                .setSmallIcon(R.drawable.ic_stat_t3)
+                .setContentIntent(open)
+                .setShowWhen(false)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop all", stop);
+        if (largeIcon != null) b.setLargeIcon(largeIcon);
+        return b.build();
+    }
+
+    private void updateNotif(String text) {
+        if (stopping) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            nm.notify(NOTIF_ID, buildNotif(text));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stopAll() {
+        if (stopping) return;
+        stopping = true;
+        Status.exit = true;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, "t3") : new Notification.Builder(this);
+            b.setContentTitle("T3 Code").setContentText("Stopping everything...")
+                    .setSmallIcon(R.drawable.ic_stat_t3).setShowWhen(false).setOngoing(true);
+            nm.notify(NOTIF_ID, b.build());
+        } catch (Throwable ignored) {
+        }
+        new Thread(() -> {
+            try {
+                killAll();
+            } catch (Throwable ignored) {
+            }
+            RUNNING.set(false);
+            try {
+                stopForeground(true);
+            } catch (Throwable ignored) {
+            }
+            stopSelf();
+            new Handler(Looper.getMainLooper()).postDelayed(
+                    () -> android.os.Process.killProcess(android.os.Process.myPid()), 1500);
+        }, "t3-stop").start();
+    }
+
+    private void killAll() throws Exception {
+        List<Process> copy;
+        synchronized (procs) {
+            copy = new ArrayList<>(procs);
+        }
+        for (Process p : copy) {
+            try {
+                p.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        for (int n = 0; n < 30; n++) {
+            boolean any = false;
+            for (Process p : copy) if (alive(p)) any = true;
+            if (!any) break;
+            Thread.sleep(100);
+        }
+        String script = "me=" + android.os.Process.myPid()
+                + "; for d in /proc/[0-9]*; do p=${d#/proc/}; [ \"$p\" = \"$me\" ] && continue;"
+                + " [ \"$p\" = \"$$\" ] && continue; [ -O \"$d\" ] && kill -9 \"$p\" 2>/dev/null; done; true";
+        Process s = new ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start();
+        s.waitFor();
     }
 
     private void pipeline() {
@@ -97,6 +195,7 @@ public class ServerService extends Service {
             File root = new File(files, "alpine");
 
             Status.add("Preparing runtime...");
+            updateNotif("Preparing runtime...");
             copyUsr(usr);
             ensureRootfs(files, root);
             prepare(files, root);
@@ -104,9 +203,11 @@ public class ServerService extends Service {
             File marker = new File(root, "root/.provisioned");
             if (!marker.exists()) {
                 Status.add("First-time setup (several minutes, keep the app open)...");
+                updateNotif("First-time setup (several minutes)...");
                 copyScript("provision.sh", root);
                 Process p = spawn(files, usr, root, "/root/provision.sh");
                 int rc = pumpAndWait(p, new File(files, "provision.log"), false);
+                if (stopping) return;
                 if (rc != 0 || !marker.exists()) {
                     fail("Setup failed (code " + rc + "). Last lines are above.");
                     return;
@@ -115,6 +216,7 @@ public class ServerService extends Service {
 
             copyScript("start.sh", root);
             Status.add("Starting T3 server...");
+            updateNotif("Starting T3 server...");
             server = spawn(files, usr, root, "/root/start.sh");
             final Process sp = server;
             final File slog = new File(files, "server.log");
@@ -127,6 +229,7 @@ public class ServerService extends Service {
 
             long end = System.currentTimeMillis() + 15 * 60 * 1000L;
             while (System.currentTimeMillis() < end) {
+                if (stopping) return;
                 if (!alive(sp)) {
                     fail("Server stopped unexpectedly.");
                     return;
@@ -134,17 +237,19 @@ public class ServerService extends Service {
                 if (httpUp()) {
                     Status.add("Server is up.");
                     Status.ready = true;
+                    updateNotif("Server running on 127.0.0.1:" + PORT);
                     return;
                 }
                 Thread.sleep(1500);
             }
             fail("Server did not start in time.");
         } catch (Throwable t) {
-            fail("Error: " + t);
+            if (!stopping) fail("Error: " + t);
         }
     }
 
     private void fail(String msg) {
+        if (stopping) return;
         Status.add(msg);
         Status.failed = true;
         Process p = server;
@@ -244,7 +349,9 @@ public class ServerService extends Service {
         e.put("PROOT_LOADER", new File(usr, "libexec/proot/loader").getPath());
         e.put("PROOT_L2S_DIR", new File(root, ".l2s").getPath());
         e.put("LD_LIBRARY_PATH", new File(usr, "lib").getPath());
-        return pb.start();
+        Process started = pb.start();
+        procs.add(started);
+        return started;
     }
 
     private void copyUsr(File usr) throws IOException {

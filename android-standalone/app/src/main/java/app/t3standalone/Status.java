@@ -3,6 +3,7 @@ package app.t3standalone;
 final class Status {
     static volatile boolean ready = false;
     static volatile boolean failed = false;
+    static volatile boolean exit = false;
     static volatile String pairUrl = null;
     private static final StringBuilder LOG = new StringBuilder();
 
@@ -10,6 +11,7 @@ final class Status {
         LOG.setLength(0);
         ready = false;
         failed = false;
+        exit = false;
         pairUrl = null;
     }
 
