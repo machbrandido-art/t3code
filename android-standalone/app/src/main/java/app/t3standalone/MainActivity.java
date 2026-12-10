@@ -13,6 +13,8 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -22,7 +24,19 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.ByteArrayInputStream;
+
 public class MainActivity extends Activity {
+    // White T3 on a black rounded square. Replaces the web app's boot logo (/apple-touch-icon.png).
+    private static final String T3_SVG =
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+            + "<rect width='24' height='24' rx='5.5' fill='#000'/>"
+            + "<g transform='translate(2.4 2.4) scale(0.8)' fill='none' stroke='#fff' stroke-width='2.4'"
+            + " stroke-linecap='round' stroke-linejoin='round'>"
+            + "<path d='M2.5,5.5H11.5M7,5.5V19'/>"
+            + "<path d='M13.5,5.5H20.5L16.8,10.8C19.6,10.8 21.3,12.6 21.3,14.9C21.3,17.4 19.4,19 16.9,19C15.2,19 14,18.4 13.2,17.4'/>"
+            + "</g></svg>";
+
     private WebView web;
     private TextView tv;
     private ScrollView sv;
@@ -81,8 +95,8 @@ public class MainActivity extends Activity {
         col.setPadding(dp(16), dp(48), dp(16), dp(16));
 
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_stat_t3);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        logo.setImageResource(R.drawable.splash_logo);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96), dp(96));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.bottomMargin = dp(20);
         col.addView(logo, lp);
@@ -116,6 +130,19 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                try {
+                    Uri u = r.getUrl();
+                    if ("127.0.0.1".equals(u.getHost()) && "/apple-touch-icon.png".equals(u.getPath())) {
+                        return new WebResourceResponse("image/svg+xml", "UTF-8",
+                                new ByteArrayInputStream(T3_SVG.getBytes("UTF-8")));
+                    }
+                } catch (Exception ignored) {
+                }
+                return null;
             }
         });
 
