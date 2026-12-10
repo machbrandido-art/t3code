@@ -81,8 +81,8 @@ public class MainActivity extends Activity {
         col.setPadding(dp(16), dp(48), dp(16), dp(16));
 
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.splash_logo);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96), dp(96));
+        logo.setImageResource(R.drawable.ic_stat_t3);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.bottomMargin = dp(20);
         col.addView(logo, lp);
