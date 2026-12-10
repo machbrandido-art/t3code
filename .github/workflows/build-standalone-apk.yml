@@ -47,6 +47,23 @@ jobs:
           file "$A/bin/proot" "$A/libexec/proot/loader" || true
           ls -lR "$A"
 
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+
+      - name: Build T3 server and web UI
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm exec vp run --filter t3 build
+          test -f apps/server/dist/client/index.html
+          A=android-standalone/app/src/main/assets
+          tar -C apps/server --exclude='*.map' --exclude='*.wasm' --exclude='*.zst' -czf "$A/t3-web.tgz" dist
+          echo "$GITHUB_SHA" > "$A/t3-web.id"
+
       - name: Build APK
         working-directory: android-standalone
         run: gradle --no-daemon assembleRelease
