@@ -60,9 +60,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec vp run --filter t3 build
           test -f apps/server/dist/client/index.html
-          A=android-standalone/app/src/main/assets
-          tar -C apps/server --exclude='*.map' --exclude='*.wasm' --exclude='*.zst' -czf "$A/t3-web.tgz" dist
-          echo "$GITHUB_SHA" > "$A/t3-web.id"
+          tar -C apps/server --exclude='*.map' --exclude='*.wasm' --exclude='*.zst' -czf t3-web.tgz dist
+          ls -lh t3-web.tgz
 
       - name: Build APK
         working-directory: android-standalone
@@ -77,10 +76,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: t3-standalone-apk
-          path: t3-standalone.apk
+          path: |
+            t3-standalone.apk
+            t3-web.tgz
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: t3-standalone.apk
+          files: |
+            t3-standalone.apk
+            t3-web.tgz
