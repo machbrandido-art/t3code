@@ -27,6 +27,7 @@ jobs:
           out=dist-termux/t3-termux
           mkdir -p "$out/apps/server"
           cp -r apps/server/dist "$out/apps/server/dist"
+          find "$out/apps/server/dist" -name '*.map' -delete
           node --experimental-strip-types termux/make-package.mjs "$out/package.json"
           cp termux/install.sh "$out/install.sh"
           tar -C dist-termux -czf t3-termux-armv7.tar.gz t3-termux

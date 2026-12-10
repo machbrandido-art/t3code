@@ -60,7 +60,7 @@ import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
-import { AndroidPiProviders } from "./AndroidPiProviders";
+import { PiApiProviders } from "./PiApiProviders";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
@@ -513,7 +513,7 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                <AndroidPiProviders />
+                <PiApiProviders environmentId={environmentId} />
                 {offerChatGptAccount &&
                 driver === "codex" &&
                 !driverLocks?.configKeys.has("setupMode") ? (

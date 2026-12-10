@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useState } from "react";
 
+import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WizardPopup, WizardHeader, WizardFooter, WizardPanel } from "../ui/wizard";
 import { Dialog } from "../ui/dialog";
-
-interface AndroidBridge {
-  addProvider(json: string): void;
-}
 
 const PRESETS = [
   { title: "Custom provider", id: "", baseUrl: "", model: "model-id" },
@@ -27,8 +26,8 @@ const PRESETS = [
 
 type Preset = (typeof PRESETS)[number];
 
-export function AndroidPiProviders() {
-  const bridge = (window as unknown as { T3Android?: AndroidBridge }).T3Android;
+export function PiApiProviders({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [preset, setPreset] = useState<Preset | null>(null);
   const [id, setId] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -36,16 +35,8 @@ export function AndroidPiProviders() {
   const [models, setModels] = useState("");
   const [status, setStatus] = useState("");
 
-  useEffect(() => {
-    const onResult = (event: Event) => {
-      const detail = (event as CustomEvent<{ message: string }>).detail;
-      setStatus(detail.message);
-    };
-    window.addEventListener("t3-pi-provider", onResult);
-    return () => window.removeEventListener("t3-pi-provider", onResult);
-  }, []);
-
-  if (!bridge) return null;
+  // The server writes its own file, so only offer this for the server serving this page.
+  if (environmentId !== primaryEnvironmentId) return null;
 
   const open = (next: Preset) => {
     setPreset(next);
@@ -56,20 +47,33 @@ export function AndroidPiProviders() {
     setStatus("");
   };
 
-  const save = () => {
+  const save = async () => {
     const list = models.split(/[\s,]+/).filter(Boolean);
     if (!id.trim() || !baseUrl.trim() || !apiKey.trim() || list.length === 0) {
       setStatus("Fill in every field.");
       return;
     }
-    bridge.addProvider(
-      JSON.stringify({
-        id: id.trim(),
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim(),
-        models: list,
-      }),
-    );
+    setStatus("Saving...");
+    try {
+      const response = await fetch(resolvePrimaryEnvironmentHttpUrl("/api/pi/providers"), {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: id.trim(),
+          baseUrl: baseUrl.trim(),
+          apiKey: apiKey.trim(),
+          models: list,
+        }),
+      });
+      setStatus(
+        response.ok
+          ? "Saved. Refresh providers to see the models."
+          : `Could not save (${response.status}): ${await response.text()}`,
+      );
+    } catch (error) {
+      setStatus(`Could not save: ${String(error)}`);
+    }
   };
 
   const fields = [
@@ -95,7 +99,7 @@ export function AndroidPiProviders() {
       ))}
       <Dialog open={preset !== null} onOpenChange={(next) => !next && setPreset(null)}>
         <WizardPopup>
-          <WizardHeader title={preset?.title ?? ""} description="Saved to Pi on this phone." />
+          <WizardHeader title={preset?.title ?? ""} description="Saved to Pi's models.json on the server." />
           <WizardPanel>
             <div className="grid gap-3">
               {fields.map((field) => (
@@ -118,7 +122,7 @@ export function AndroidPiProviders() {
             <Button variant="outline" size="sm" onClick={() => setPreset(null)}>
               Close
             </Button>
-            <Button size="sm" onClick={save}>
+            <Button size="sm" onClick={() => void save()}>
               Save
             </Button>
           </WizardFooter>

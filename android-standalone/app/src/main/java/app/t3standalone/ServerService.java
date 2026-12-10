@@ -214,7 +214,6 @@ public class ServerService extends Service {
                 }
             }
 
-            WebBundle.update(this, files, root);
             copyScript("start.sh", root);
             Status.add("Starting T3 server...");
             updateNotif("Starting T3 server...");
