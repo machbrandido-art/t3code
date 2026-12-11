@@ -770,6 +770,13 @@ function TerminalSessionViewport({
         onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
         onSelectionChange: () => {},
+        canAddToChat: () => canAddSelectionToChat(),
+        onAddToChat: () => {
+          const selectionAction = readSelectionAction();
+          if (selectionAction && canAddSelectionToChat()) {
+            addSelectionToChat(selectionAction.clipboardText);
+          }
+        },
         beforeKey: (event) => handleBeforeKey(event),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),

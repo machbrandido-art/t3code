@@ -580,6 +580,10 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly onLinkHover?: (text: string | null, fallbackText?: string) => void;
   /** The host must prevent the default menu; native Paste cannot reach a canvas terminal. */
   readonly onContextMenu?: (event: MouseEvent) => void;
+  /** Touch menu: whether the current selection can be sent to the chat. */
+  readonly canAddToChat?: () => boolean;
+  /** Touch menu: send the current selection to the chat. */
+  readonly onAddToChat?: () => void;
 }
 
 export class GhosttyTerminalSurface {
@@ -1579,13 +1583,14 @@ export class GhosttyTerminalSurface {
   private showTouchToolbar(): void {
     this.hideTouchToolbar();
     const hasSelection = this.hasSelection();
+    const canAddToChat = hasSelection && (this.options.canAddToChat?.() ?? false);
     const bar = document.createElement("div");
     bar.setAttribute("role", "menu");
     bar.style.cssText =
-      "position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:6;display:flex;" +
-      "flex-direction:column;min-width:200px;padding:6px;background:#1c1d20;" +
-      "border:1px solid rgba(255,255,255,.12);border-radius:14px;" +
-      "box-shadow:0 8px 28px rgba(0,0,0,.55);user-select:none;-webkit-user-select:none;" +
+      "position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;display:flex;" +
+      "flex-direction:column;min-width:140px;padding:4px;background:#1b1b1f;" +
+      "border:1px solid rgba(255,255,255,.1);border-radius:10px;" +
+      "box-shadow:0 6px 20px rgba(0,0,0,.5);user-select:none;-webkit-user-select:none;" +
       "touch-action:manipulation;";
     const add = (label: string, action: () => void, disabled = false) => {
       const button = document.createElement("button");
@@ -1593,11 +1598,11 @@ export class GhosttyTerminalSurface {
       button.setAttribute("role", "menuitem");
       button.textContent = label;
       button.style.cssText =
-        "display:block;width:100%;text-align:left;padding:12px 14px;border:0;border-radius:8px;" +
-        "font:500 16px system-ui,sans-serif;background:transparent;" +
-        "color:" + (disabled ? "rgba(255,255,255,.4)" : "#f2f3f5") + ";";
+        "display:block;width:100%;text-align:left;padding:7px 10px;border:0;border-radius:6px;" +
+        "font:400 14px system-ui,sans-serif;background:transparent;" +
+        "color:" + (disabled ? "rgba(255,255,255,.35)" : "#f2f3f5") + ";";
       const setActive = (on: boolean) => {
-        if (!disabled) button.style.background = on ? "rgba(255,255,255,.12)" : "transparent";
+        if (!disabled) button.style.background = on ? "rgba(255,255,255,.1)" : "transparent";
       };
       // Keep focus, and with it the soft keyboard state, where it is.
       button.addEventListener("pointerdown", (event) => {
@@ -1614,6 +1619,14 @@ export class GhosttyTerminalSurface {
       });
       bar.append(button);
     };
+    add(
+      m(msg("Add to chat")),
+      () => {
+        this.options.onAddToChat?.();
+        this.clearSelection();
+      },
+      !canAddToChat,
+    );
     add(m(msg("Copy")), () => void this.copyTouchSelection(), !hasSelection);
     add(m(msg("Paste")), () => {
       this.clearSelection();
