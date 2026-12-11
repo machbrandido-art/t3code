@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -17,6 +18,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -31,6 +33,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
@@ -60,6 +64,51 @@ public class MainActivity extends Activity {
             + "try{Object.defineProperty(navigator,'clipboard',{value:c,configurable:true});}catch(e){}"
             + "}"
             + "}catch(e){}})();";
+
+    // Keyboard probe: records focus/blur/resize/removal events into DBG_PATH so we can see
+    // exactly what drops the focus when the soft keyboard opens.
+    private static final String DBG_PATH = "/sdcard/A-Projects/T3CodeAndroid/keyboard-debug.log";
+    private final Object dbgLock = new Object();
+
+    private static final String DBG_JS =
+            "(function(){try{"
+            + "if(!window.AndroidDbg)return;"
+            + "function L(m){try{window.AndroidDbg.log(m);}catch(e){}}"
+            + "function d(e){if(!e)return 'null';var c='';try{c=(e.className&&e.className.toString)?e.className.toString().slice(0,30):'';}catch(x){}return (e.tagName||'?')+(e.id?'#'+e.id:'')+(c?'.'+c:'');}"
+            + "if(!window.__t3dbg){window.__t3dbg=1;"
+            + "var ob=HTMLElement.prototype.blur;"
+            + "HTMLElement.prototype.blur=function(){var s='';try{s=String(new Error().stack||'').split(String.fromCharCode(10)).slice(2,5).join(' | ');}catch(x){}L('blur() on '+d(this)+' @ '+s);return ob.apply(this,arguments);};"
+            + "document.addEventListener('focusin',function(e){window.__t3last=e.target;L('focusin '+d(e.target));},true);"
+            + "document.addEventListener('focusout',function(e){L('focusout '+d(e.target)+' to '+d(e.relatedTarget));},true);"
+            + "window.addEventListener('resize',function(){L('resize '+innerWidth+'x'+innerHeight+' active='+d(document.activeElement));});"
+            + "if(window.visualViewport)window.visualViewport.addEventListener('resize',function(){L('vv '+Math.round(window.visualViewport.height));});"
+            + "window.addEventListener('pagehide',function(){L('pagehide');});"
+            + "L('probe on '+location.href);}"
+            + "if(!window.__t3mo&&document.documentElement){window.__t3mo=1;"
+            + "new MutationObserver(function(){var l=window.__t3last;if(l&&!l.isConnected){L('focused element removed '+d(l));window.__t3last=null;}}).observe(document.documentElement,{childList:true,subtree:true});}"
+            + "}catch(e){}})();";
+
+    private void dbg(String m) {
+        synchronized (dbgLock) {
+            try {
+                File f = new File(DBG_PATH);
+                File d = f.getParentFile();
+                if (d != null && !d.exists()) d.mkdirs();
+                if (f.length() > 200000) f.delete();
+                FileOutputStream o = new FileOutputStream(f, true);
+                o.write((String.valueOf(System.currentTimeMillis() % 1000000) + " " + m + "\n").getBytes("UTF-8"));
+                o.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private class DbgBridge {
+        @JavascriptInterface
+        public void log(String m) {
+            dbg("js " + m);
+        }
+    }
 
     private class ClipBridge {
         @JavascriptInterface
@@ -117,6 +166,7 @@ public class MainActivity extends Activity {
                     shown = true;
                     sv.setVisibility(View.GONE);
                     web.setVisibility(View.VISIBLE);
+                    web.requestFocus();
                     String u = Status.pairUrl != null ? Status.pairUrl : ServerService.BASE;
                     web.loadUrl(u);
                 } else {
@@ -133,6 +183,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        dbg("=== onCreate ===");
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(getResources().getColor(R.color.ic_launcher_background));
 
@@ -167,6 +218,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         web.addJavascriptInterface(new ClipBridge(), "AndroidClip");
+        web.addJavascriptInterface(new DbgBridge(), "AndroidDbg");
         // Without this a WebView ignores <input type="file">, so the attach button does nothing.
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -189,13 +241,16 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView v, String url, Bitmap icon) {
                 super.onPageStarted(v, url, icon);
+                dbg("page started " + url);
                 v.evaluateJavascript(CLIP_JS, null);
+                v.evaluateJavascript(DBG_JS, null);
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
                 super.onPageFinished(v, url);
                 v.evaluateJavascript(CLIP_JS, null);
+                v.evaluateJavascript(DBG_JS, null);
             }
 
             // The web app's boot logo is /apple-touch-icon.png; serve our black T3 icon instead.
@@ -218,6 +273,23 @@ public class MainActivity extends Activity {
         root.addView(web, mp);
         setContentView(root);
 
+        final FrameLayout rootRef = root;
+        root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            private int last = -1;
+
+            @Override
+            public void onGlobalLayout() {
+                Rect r = new Rect();
+                rootRef.getWindowVisibleDisplayFrame(r);
+                int hgt = r.height();
+                if (hgt != last) {
+                    last = hgt;
+                    dbg("layout visible=" + hgt + " web=" + web.getWidth() + "x" + web.getHeight()
+                            + " webFocus=" + web.hasFocus());
+                }
+            }
+        });
+
         if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{
@@ -227,6 +299,12 @@ public class MainActivity extends Activity {
             startSvc();
         }
         h.post(poll);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        dbg("window focus " + hasFocus);
     }
 
     private boolean pickFiles(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
