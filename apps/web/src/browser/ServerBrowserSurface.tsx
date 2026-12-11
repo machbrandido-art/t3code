@@ -327,7 +327,7 @@ export function ServerBrowserSurface(props: {
     pressedKeysRef.current.clear();
     keySentRef.current = false;
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
-    inputRef.current?.blur();
+    if (document.activeElement === inputRef.current) inputRef.current?.blur();
   };
 
   const flushInput = () => {
@@ -540,7 +540,7 @@ export function ServerBrowserSurface(props: {
           if (!probe.tapped) return;
           probeRef.current = null;
           if (result.editable) inputRef.current?.focus({ preventScroll: true });
-          else inputRef.current?.blur();
+          else if (document.activeElement === inputRef.current) inputRef.current?.blur();
         },
         onPointer: (pointer) => {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
@@ -607,7 +607,7 @@ export function ServerBrowserSurface(props: {
         onUnauthorized: () => {
           const refusals = ++unauthorizedRef.current;
           if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
-            inputRef.current?.blur();
+            if (document.activeElement === inputRef.current) inputRef.current?.blur();
             setAccessDenied(true);
             return;
           }
@@ -753,7 +753,7 @@ export function ServerBrowserSurface(props: {
       if (!point) return;
       // iOS requires focus during the tap; late probe replies only raise Android's keyboard.
       if (probe?.editable === true) focusInput();
-      else if (probe?.editable === false) inputRef.current?.blur();
+      else if (probe?.editable === false) if (document.activeElement === inputRef.current) inputRef.current?.blur();
       if (probe && !probe.answered) probe.tapped = true;
       else probeRef.current = null;
       flushInput();
