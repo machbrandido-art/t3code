@@ -3,8 +3,11 @@ package app.t3standalone;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +17,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -38,6 +42,53 @@ public class MainActivity extends Activity {
     private long readyAt = 0;
     private static final int PICK_FILES = 2;
     private ValueCallback<Uri[]> fileCallback;
+
+    // A WebView blocks navigator.clipboard.readText(), so the terminal paste fails.
+    // This bridge gives the page native clipboard access; CLIP_JS swaps it in.
+    private static final String CLIP_JS =
+            "(function(){try{"
+            + "if(!window.AndroidClip)return;"
+            + "var c={"
+            + "readText:function(){return Promise.resolve(window.AndroidClip.get());},"
+            + "writeText:function(t){window.AndroidClip.set(String(t));return Promise.resolve();}"
+            + "};"
+            + "var nc=navigator.clipboard;"
+            + "if(nc){"
+            + "try{Object.defineProperty(nc,'readText',{value:c.readText,configurable:true,writable:true});}catch(e){}"
+            + "try{Object.defineProperty(nc,'writeText',{value:c.writeText,configurable:true,writable:true});}catch(e){}"
+            + "}else{"
+            + "try{Object.defineProperty(navigator,'clipboard',{value:c,configurable:true});}catch(e){}"
+            + "}"
+            + "}catch(e){}})();";
+
+    private class ClipBridge {
+        @JavascriptInterface
+        public String get() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData c = cm.getPrimaryClip();
+                if (c == null || c.getItemCount() == 0) return "";
+                CharSequence t = c.getItemAt(0).coerceToText(MainActivity.this);
+                return t == null ? "" : t.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void set(final String s) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("T3", s == null ? "" : s));
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+    }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
@@ -115,6 +166,7 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(new ClipBridge(), "AndroidClip");
         // Without this a WebView ignores <input type="file">, so the attach button does nothing.
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -132,6 +184,18 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url, Bitmap icon) {
+                super.onPageStarted(v, url, icon);
+                v.evaluateJavascript(CLIP_JS, null);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                super.onPageFinished(v, url);
+                v.evaluateJavascript(CLIP_JS, null);
             }
 
             // The web app's boot logo is /apple-touch-icon.png; serve our black T3 icon instead.
