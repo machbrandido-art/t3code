@@ -510,6 +510,20 @@ function ghosttyMouseButton(button: number): number | null {
   }
 }
 
+const TOUCH_LONG_PRESS_MS = 420;
+const TOUCH_LONG_PRESS_SLOP_PX = 12;
+
+interface TerminalTouchGesture {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  lastY: number;
+  remainder: number;
+  moved: boolean;
+  selecting: boolean;
+  longPressTimer: number | null;
+}
+
 export interface TerminalSelectionClickSequence {
   readonly count: number;
   readonly time: number;
@@ -662,14 +676,8 @@ export class GhosttyTerminalSurface {
   private clearSelectionAfterCopy = false;
   private primedCopySelection = "";
   private wheelRemainder = 0;
-  private touchScroll: {
-    pointerId: number;
-    startX: number;
-    startY: number;
-    lastY: number;
-    remainder: number;
-    moved: boolean;
-  } | null = null;
+  private touchScroll: TerminalTouchGesture | null = null;
+  private touchToolbar: HTMLDivElement | null = null;
   private lastMouseMotionData: TerminalMouseReport | null = null;
   private mouseAnyEventTracking = false;
   private dprMedia: MediaQueryList | null = null;
@@ -1090,6 +1098,7 @@ export class GhosttyTerminalSurface {
   clearSelection({ source = "user" }: { source?: "user" | "output" } = {}): void {
     if (source === "user") this.linkActivationRequestId += 1;
     this.clearPrimedCopy();
+    this.hideTouchToolbar();
     this.core.clearSelection();
     this.selectionEnd = null;
     this.selectionAnchorScreen = null;
@@ -1138,6 +1147,7 @@ export class GhosttyTerminalSurface {
       window.clearTimeout(this.compositionSuppressionTimer);
     }
     this.removeEvents();
+    this.hideTouchToolbar();
     this.core.dispose();
     if (
       this.canvas.parentElement === this.mount ||
@@ -1426,14 +1436,22 @@ export class GhosttyTerminalSurface {
     if (event.pointerType === "touch") {
       event.preventDefault();
       if (!event.isPrimary || this.touchScroll !== null) return;
-      this.touchScroll = {
+      this.hideTouchToolbar();
+      const gesture: TerminalTouchGesture = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
         lastY: event.clientY,
         remainder: 0,
         moved: false,
+        selecting: false,
+        longPressTimer: null,
       };
+      gesture.longPressTimer = window.setTimeout(
+        () => this.beginTouchSelection(gesture),
+        TOUCH_LONG_PRESS_MS,
+      );
+      this.touchScroll = gesture;
       this.clearHoveredLink();
       this.canvas.setPointerCapture(event.pointerId);
       return;
@@ -1521,11 +1539,121 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
+  // While a touch selection is active the browser must not turn the drag into a pan.
+  private readonly onTouchMove = (event: TouchEvent) => {
+    if (this.touchScroll?.selecting && event.cancelable) event.preventDefault();
+  };
+
+  private beginTouchSelection(touch: TerminalTouchGesture): void {
+    touch.longPressTimer = null;
+    if (this.disposed || this.touchScroll !== touch) return;
+    // Full-screen apps that track the mouse own the gesture.
+    if (this.core.isMouseTracking()) return;
+    touch.selecting = true;
+    try {
+      navigator.vibrate?.(15);
+    } catch {}
+    this.clearHoveredLink();
+    this.beginSelection({ clientX: touch.startX, clientY: touch.startY }, 2);
+    this.selectionMoved = false;
+  }
+
+  private extendTouchSelection(event: PointerEvent): void {
+    this.selectionPointer = { x: event.clientX, y: event.clientY };
+    const bounds = this.canvas.getBoundingClientRect();
+    const top = Math.max(bounds.top, 0) + CONTENT_PADDING;
+    const bottom = Math.min(bounds.bottom, window.innerHeight) - CONTENT_PADDING;
+    this.setSelectionAutoscroll(terminalSelectionAutoscrollRows(event.clientY, top, bottom));
+    const cell = this.cellAt(event.clientX, event.clientY);
+    if (cell.x === this.selectionEnd?.x && cell.y === this.selectionEnd.y) return;
+    this.extendSelectionTo(event.clientX, event.clientY);
+  }
+
+  private finishTouchSelection(): void {
+    this.setSelectionAutoscroll(0);
+    this.options.onSelectionChange();
+    if (this.hasSelection()) this.showTouchToolbar();
+    else this.clearSelection();
+  }
+
+  private showTouchToolbar(): void {
+    this.hideTouchToolbar();
+    const bar = document.createElement("div");
+    bar.setAttribute("role", "toolbar");
+    bar.style.cssText =
+      "position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;display:flex;" +
+      "background:#1f2328;border:1px solid #444c56;border-radius:10px;overflow:hidden;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,.5);user-select:none;-webkit-user-select:none;" +
+      "touch-action:manipulation;";
+    const add = (label: string, action: () => void) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.style.cssText =
+        "padding:10px 16px;font:500 14px system-ui,sans-serif;color:#e6edf3;" +
+        "background:transparent;border:0;border-right:1px solid #444c56;";
+      // Keep focus, and with it the soft keyboard state, where it is.
+      button.addEventListener("pointerdown", (event) => event.preventDefault());
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      });
+      bar.append(button);
+    };
+    add(m(msg("Copy")), () => void this.copyTouchSelection());
+    add(m(msg("Paste")), () => {
+      this.clearSelection();
+      void this.pasteFromClipboard(() => navigator.clipboard.readText()).catch(() => {});
+    });
+    add(m(msg("Select all")), () => {
+      this.selectAll();
+      this.showTouchToolbar();
+    });
+    this.mount.append(bar);
+    this.touchToolbar = bar;
+  }
+
+  private hideTouchToolbar(): void {
+    this.touchToolbar?.remove();
+    this.touchToolbar = null;
+  }
+
+  private async copyTouchSelection(): Promise<void> {
+    const text = this.getSelection();
+    if (text.length === 0) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {}
+    if (!copied) {
+      try {
+        this.input.focus({ preventScroll: true });
+        this.primeCopy(text);
+        document.execCommand("copy");
+      } catch {}
+    }
+    this.clearSelection();
+  }
+
   private readonly onPointerMove = (event: PointerEvent) => {
     if (event.pointerType === "touch") {
       const touch = this.touchScroll;
       if (touch?.pointerId !== event.pointerId) return;
       event.preventDefault();
+      if (touch.selecting) {
+        this.extendTouchSelection(event);
+        return;
+      }
+      if (
+        touch.longPressTimer !== null &&
+        Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) >
+          TOUCH_LONG_PRESS_SLOP_PX
+      ) {
+        window.clearTimeout(touch.longPressTimer);
+        touch.longPressTimer = null;
+      }
       touch.moved ||=
         Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) >
         TERMINAL_LINK_DRAG_THRESHOLD_PX;
@@ -1745,9 +1873,14 @@ export class GhosttyTerminalSurface {
       const touch = this.touchScroll;
       if (touch?.pointerId !== event.pointerId) return;
       this.touchScroll = null;
+      if (touch.longPressTimer !== null) window.clearTimeout(touch.longPressTimer);
       event.preventDefault();
       if (this.canvas.hasPointerCapture(event.pointerId)) {
         this.canvas.releasePointerCapture(event.pointerId);
+      }
+      if (touch.selecting) {
+        this.finishTouchSelection();
+        return;
       }
       if (event.type === "pointercancel" || touch.moved) return;
       this.focus();
@@ -1856,6 +1989,11 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onContextMenu = (event: MouseEvent) => {
+    // A touch long-press selects text and shows the touch toolbar instead of the menu.
+    if ((event as PointerEvent).pointerType === "touch" || this.touchScroll !== null) {
+      event.preventDefault();
+      return;
+    }
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       event.preventDefault();
       return;
@@ -1945,6 +2083,7 @@ export class GhosttyTerminalSurface {
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
     this.canvas.addEventListener("pointerup", this.onPointerUp);
     this.canvas.addEventListener("pointercancel", this.onPointerUp);
+    this.canvas.addEventListener("touchmove", this.onTouchMove, { passive: false });
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.canvas.addEventListener("mousedown", this.onMouseDown);
     this.canvas.addEventListener("mouseup", this.onMouseUp);
@@ -1976,6 +2115,7 @@ export class GhosttyTerminalSurface {
     this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
+    this.canvas.removeEventListener("touchmove", this.onTouchMove);
     this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     this.canvas.removeEventListener("mouseup", this.onMouseUp);
