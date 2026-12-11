@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -16,9 +17,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -65,8 +71,8 @@ public class MainActivity extends Activity {
             + "}"
             + "}catch(e){}})();";
 
-    // Keyboard probe: records focus/blur/resize/removal events into DBG_PATH so we can see
-    // exactly what drops the focus when the soft keyboard opens.
+    // Keyboard probe: records focus/blur/resize/removal events and the state of the focused
+    // element into DBG_PATH so we can see what closes the soft keyboard.
     private static final String DBG_PATH = "/sdcard/A-Projects/T3CodeAndroid/keyboard-debug.log";
     private final Object dbgLock = new Object();
 
@@ -83,6 +89,7 @@ public class MainActivity extends Activity {
             + "window.addEventListener('resize',function(){L('resize '+innerWidth+'x'+innerHeight+' active='+d(document.activeElement));});"
             + "if(window.visualViewport)window.visualViewport.addEventListener('resize',function(){L('vv '+Math.round(window.visualViewport.height));});"
             + "window.addEventListener('pagehide',function(){L('pagehide');});"
+            + "var sig='';setInterval(function(){try{var a=document.activeElement;var s=d(a)+' ro='+(a&&a.readOnly)+' dis='+(a&&a.disabled)+' im='+((a&&a.getAttribute)?a.getAttribute('inputmode'):'')+' ce='+(a&&a.isContentEditable)+' conn='+(a&&a.isConnected)+' hf='+document.hasFocus();if(s!==sig){sig=s;L('act '+s);}}catch(e){}},250);"
             + "L('probe on '+location.href);}"
             + "if(!window.__t3mo&&document.documentElement){window.__t3mo=1;"
             + "new MutationObserver(function(){var l=window.__t3last;if(l&&!l.isConnected){L('focused element removed '+d(l));window.__t3last=null;}}).observe(document.documentElement,{childList:true,subtree:true});}"
@@ -109,6 +116,49 @@ public class MainActivity extends Activity {
             dbg("js " + m);
         }
     }
+
+    // WebView subclass that reports every time the soft keyboard (re)connects to the page.
+    private class DbgWebView extends WebView {
+        private boolean lastEditor = false;
+
+        DbgWebView(Context c) {
+            super(c);
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo o) {
+            InputConnection ic = super.onCreateInputConnection(o);
+            dbg("IC create inputType=0x" + Integer.toHexString(o.inputType)
+                    + " imeOptions=0x" + Integer.toHexString(o.imeOptions) + " ic=" + (ic != null));
+            return ic;
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            boolean r = super.onCheckIsTextEditor();
+            if (r != lastEditor) {
+                lastEditor = r;
+                dbg("textEditor=" + r);
+            }
+            return r;
+        }
+    }
+
+    private boolean lastIme = false;
+    private final Runnable imeWatch = new Runnable() {
+        @Override
+        public void run() {
+            if (Build.VERSION.SDK_INT >= 30 && web != null) {
+                WindowInsets wi = web.getRootWindowInsets();
+                boolean v = wi != null && wi.isVisible(WindowInsets.Type.ime());
+                if (v != lastIme) {
+                    lastIme = v;
+                    dbg("IME visible=" + v + " webFocus=" + web.hasFocus() + " winFocus=" + hasWindowFocus());
+                }
+            }
+            h.postDelayed(this, 150);
+        }
+    };
 
     private class ClipBridge {
         @JavascriptInterface
@@ -183,7 +233,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        dbg("=== onCreate ===");
+        try {
+            new File(DBG_PATH).delete();
+        } catch (Exception ignored) {
+        }
+        dbg("=== onCreate sdk=" + Build.VERSION.SDK_INT + " ===");
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(getResources().getColor(R.color.ic_launcher_background));
 
@@ -209,7 +263,7 @@ public class MainActivity extends Activity {
         sv = new ScrollView(this);
         sv.addView(col);
 
-        web = new WebView(this);
+        web = new DbgWebView(this);
         web.setVisibility(View.GONE);
         web.setBackgroundColor(getResources().getColor(R.color.ic_launcher_background));
         WebSettings s = web.getSettings();
@@ -299,12 +353,47 @@ public class MainActivity extends Activity {
             startSvc();
         }
         h.post(poll);
+        h.post(imeWatch);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         dbg("window focus " + hasFocus);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        dbg("onPause");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        dbg("onResume");
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        dbg("configChanged orientation=" + c.orientation + " keyboardHidden=" + c.keyboardHidden);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) dbg("touch DOWN");
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE
+                || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_TAB) {
+            dbg("key " + k + " action=" + e.getAction());
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     private boolean pickFiles(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
@@ -378,6 +467,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         h.removeCallbacks(poll);
+        h.removeCallbacks(imeWatch);
         super.onDestroy();
     }
 }
