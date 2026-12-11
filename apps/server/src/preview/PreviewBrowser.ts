@@ -67,6 +67,10 @@ const chromePlatform = (platform: NodeJS.Platform, arch: NodeJS.Architecture) =>
   }
 };
 
+// Hosts with no Chrome for Testing build (such as 32-bit ARM) can use their own Chromium.
+const EXECUTABLE_ENV = "T3CODE_SERVER_BROWSER_EXECUTABLE";
+const FALLBACK_EXECUTABLES: ReadonlyArray<string> = ["/usr/local/bin/chromium-sep"];
+
 export interface PreviewBrowserRelease {
   readonly version: string;
   readonly platform: string;
@@ -170,6 +174,23 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
   const release =
     options.release === undefined ? previewBrowserRelease(platform, arch) : options.release;
   const wait = options.wait ?? "45 seconds";
+  const overrideCandidates = [
+    process.env[EXECUTABLE_ENV],
+    ...(release === null ? FALLBACK_EXECUTABLES : []),
+  ].filter((value): value is string => typeof value === "string" && value.length > 0);
+  const overrideExecutable = Effect.gen(function* () {
+    for (const candidate of overrideCandidates) {
+      const info = yield* fs.stat(candidate).pipe(Effect.orElseSucceed(() => undefined));
+      if (
+        info !== undefined &&
+        info.type === "File" &&
+        (platform === "win32" || (info.mode & 0o111) !== 0)
+      ) {
+        return Option.some(candidate);
+      }
+    }
+    return Option.none<string>();
+  });
   const installRoot = path.join(
     options.baseDir,
     "tools",
@@ -406,6 +427,8 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
     );
 
   const executable = Effect.gen(function* () {
+    const override = yield* overrideExecutable;
+    if (Option.isSome(override)) return override.value;
     if (release === null) {
       return yield* new PreviewBrowserUnsupportedError({ platform, arch });
     }
@@ -433,7 +456,11 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
     }
   }).pipe(Effect.withSpan("PreviewBrowser.executable"));
 
-  const installed = release === null ? Effect.succeedNone : installedExecutable(release);
+  const installed = Effect.gen(function* () {
+    const override = yield* overrideExecutable;
+    if (Option.isSome(override)) return override;
+    return release === null ? Option.none<string>() : yield* installedExecutable(release);
+  });
 
   return PreviewBrowser.of({ executable, installed });
 });
