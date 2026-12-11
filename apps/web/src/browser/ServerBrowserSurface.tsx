@@ -60,7 +60,7 @@ export interface ServerBrowserHandle {
 
 const RESIZE_THROTTLE_MS = 150;
 // Shrink hysteresis avoids reconnecting the WS/CDP stream on small layout jitter.
-const CAP_SHRINK_HYSTERESIS = 0.85;
+const CAP_SHRINK_HYSTERESIS = 0 /* never shrink the cap: the soft keyboard resizes the panel and a cap change reconnects the stream */;
 // Reuse nearby probes when a slow link would return the tap's answer after it ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
