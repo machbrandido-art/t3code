@@ -1578,30 +1578,43 @@ export class GhosttyTerminalSurface {
 
   private showTouchToolbar(): void {
     this.hideTouchToolbar();
+    const hasSelection = this.hasSelection();
     const bar = document.createElement("div");
-    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("role", "menu");
     bar.style.cssText =
-      "position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;display:flex;" +
-      "background:#1f2328;border:1px solid #444c56;border-radius:10px;overflow:hidden;" +
-      "box-shadow:0 4px 14px rgba(0,0,0,.5);user-select:none;-webkit-user-select:none;" +
+      "position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:6;display:flex;" +
+      "flex-direction:column;min-width:200px;padding:6px;background:#1c1d20;" +
+      "border:1px solid rgba(255,255,255,.12);border-radius:14px;" +
+      "box-shadow:0 8px 28px rgba(0,0,0,.55);user-select:none;-webkit-user-select:none;" +
       "touch-action:manipulation;";
-    const add = (label: string, action: () => void) => {
+    const add = (label: string, action: () => void, disabled = false) => {
       const button = document.createElement("button");
       button.type = "button";
+      button.setAttribute("role", "menuitem");
       button.textContent = label;
       button.style.cssText =
-        "padding:10px 16px;font:500 14px system-ui,sans-serif;color:#e6edf3;" +
-        "background:transparent;border:0;border-right:1px solid #444c56;";
+        "display:block;width:100%;text-align:left;padding:12px 14px;border:0;border-radius:8px;" +
+        "font:500 16px system-ui,sans-serif;background:transparent;" +
+        "color:" + (disabled ? "rgba(255,255,255,.4)" : "#f2f3f5") + ";";
+      const setActive = (on: boolean) => {
+        if (!disabled) button.style.background = on ? "rgba(255,255,255,.12)" : "transparent";
+      };
       // Keep focus, and with it the soft keyboard state, where it is.
-      button.addEventListener("pointerdown", (event) => event.preventDefault());
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        setActive(true);
+      });
+      button.addEventListener("pointerup", () => setActive(false));
+      button.addEventListener("pointercancel", () => setActive(false));
+      button.addEventListener("pointerleave", () => setActive(false));
       button.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        action();
+        if (!disabled) action();
       });
       bar.append(button);
     };
-    add(m(msg("Copy")), () => void this.copyTouchSelection());
+    add(m(msg("Copy")), () => void this.copyTouchSelection(), !hasSelection);
     add(m(msg("Paste")), () => {
       this.clearSelection();
       void this.pasteFromClipboard(() => navigator.clipboard.readText()).catch(() => {});
@@ -1609,6 +1622,10 @@ export class GhosttyTerminalSurface {
     add(m(msg("Select all")), () => {
       this.selectAll();
       this.showTouchToolbar();
+    });
+    add(m(msg("Jump to latest")), () => {
+      this.hideTouchToolbar();
+      this.scrollToBottom();
     });
     this.mount.append(bar);
     this.touchToolbar = bar;
