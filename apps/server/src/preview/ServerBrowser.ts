@@ -106,7 +106,7 @@ const SavedProfilesJson = Schema.fromJsonString(
 );
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
-const RENDER_SCALE = 2;
+const RENDER_SCALE = 1;
 // Chromium sends its next frame once one is acked, so the spacing of acks caps viewers near
 // 30 fps however many unacked frames the host allows (headless Chromium three, desktop one).
 const SCREENCAST_ACK_INTERVAL_MS = 33;
