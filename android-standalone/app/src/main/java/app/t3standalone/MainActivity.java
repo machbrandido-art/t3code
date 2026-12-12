@@ -272,6 +272,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         web.addJavascriptInterface(new ClipBridge(), "AndroidClip");
+        web.addJavascriptInterface(new NotificationBridge(this), "AndroidNotify");
         web.addJavascriptInterface(new DbgBridge(), "AndroidDbg");
         // Without this a WebView ignores <input type="file">, so the attach button does nothing.
         web.setWebChromeClient(new WebChromeClient() {
@@ -297,6 +298,7 @@ public class MainActivity extends Activity {
                 super.onPageStarted(v, url, icon);
                 dbg("page started " + url);
                 v.evaluateJavascript(CLIP_JS, null);
+                v.evaluateJavascript(NotificationBridge.JS, null);
                 v.evaluateJavascript(DBG_JS, null);
             }
 
@@ -304,6 +306,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView v, String url) {
                 super.onPageFinished(v, url);
                 v.evaluateJavascript(CLIP_JS, null);
+                v.evaluateJavascript(NotificationBridge.JS, null);
                 v.evaluateJavascript(DBG_JS, null);
             }
 
@@ -456,6 +459,12 @@ public class MainActivity extends Activity {
         Intent i = new Intent(this, ServerService.class);
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
         else startService(i);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        NotificationBridge.handleClick(web, intent);
     }
 
     @Override
