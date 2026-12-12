@@ -7,6 +7,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -45,9 +47,11 @@ public class NotificationBridge {
 
     private final Activity activity;
     private final NotificationManager nm;
+    private final Bitmap logo;
 
     NotificationBridge(Activity activity) {
         this.activity = activity;
+        this.logo = BitmapFactory.decodeResource(activity.getResources(), R.drawable.splash_logo);
         this.nm = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(new NotificationChannel(
@@ -56,6 +60,26 @@ public class NotificationBridge {
                     CH_SILENT, "Threads (silent)", NotificationManager.IMPORTANCE_HIGH);
             quiet.setSound(null, null);
             nm.createNotificationChannel(quiet);
+        }
+    }
+
+    // Maps the web app's titles to short ones that say what happened.
+    private static String headline(String title) {
+        switch (title) {
+            case "Thread completed":
+                return "\u2705 Task completed";
+            case "Thread failed":
+                return "\u274C Task failed";
+            case "Approval needed":
+                return "\u270B Needs your approval";
+            case "Input needed":
+                return "\u2753 Has a question for you";
+            case "Usage limit reached":
+                return "\u23F3 Usage limit reached";
+            case "Guest request":
+                return "\uD83D\uDC4B Guest request";
+            default:
+                return title;
         }
     }
 
@@ -81,8 +105,9 @@ public class NotificationBridge {
                 b.setPriority(Notification.PRIORITY_HIGH);
                 b.setDefaults(silent ? Notification.DEFAULT_VIBRATE : Notification.DEFAULT_ALL);
             }
-            b.setSmallIcon(android.R.drawable.stat_notify_chat)
-                    .setContentTitle(title)
+            b.setSmallIcon(R.drawable.ic_stat_t3)
+                    .setLargeIcon(logo)
+                    .setContentTitle(headline(title))
                     .setContentText(body)
                     .setStyle(new Notification.BigTextStyle().bigText(body))
                     .setContentIntent(open)
